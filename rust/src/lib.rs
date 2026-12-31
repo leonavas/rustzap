@@ -3,6 +3,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 #![doc = include_str!("../CRATE.md")]
+#![cfg_attr(not(feature = "bridge"), forbid(unsafe_code))]
 
 #[macro_use]
 mod debug;
