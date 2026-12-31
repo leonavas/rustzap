@@ -60,10 +60,24 @@ An event handler returns `false` when it could not handle the event. The server 
 
 ## The bridge
 
-The `bridge` feature adds the `rustzap` program: JSON lines in, JSON lines out, one process for each account. Apps in any language can use it.
+The `bridge` feature adds the `rustzap` program and `rustzap::bridge`: JSON lines in, JSON lines out, one process for each account. Apps in any language can use the program.
 
 ```sh
 cargo install rustzap --features bridge
+```
+
+A Rust app needs no second file. It starts its own executable again and hands it over:
+
+```rust,ignore
+fn main() -> std::process::ExitCode {
+    let mut args = std::env::args_os();
+    let name = args.next();
+    if args.next().is_some_and(|arg| arg == "--whatsapp-helper") {
+        return rustzap::bridge::run(name.into_iter().chain(args));
+    }
+    // The app. It starts "/proc/self/exe --whatsapp-helper --mode=... --live <data> <cache>".
+    std::process::ExitCode::SUCCESS
+}
 ```
 
 Binaries for Linux (x86_64 and aarch64) are in the [releases](https://github.com/leonavas/rustzap/releases).

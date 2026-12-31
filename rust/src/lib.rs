@@ -9,6 +9,8 @@ mod debug;
 
 pub mod appstate;
 pub mod binary;
+#[cfg(feature = "bridge")]
+pub mod bridge;
 pub mod client;
 pub mod crypto;
 mod error;

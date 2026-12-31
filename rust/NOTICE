@@ -14,8 +14,8 @@ to the rustzap crate.
     src/signal/mod.rs
     src/signal/session.rs
     src/signal/wire.rs
-    src/bin/rustzap/json.rs
-    src/bin/rustzap/qr.rs
+    src/bridge/json.rs
+    src/bridge/qr.rs
 
 This additional permission covers only the listed implementations. It
 does not extend to code they import or to third-party material.

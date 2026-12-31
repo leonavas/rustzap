@@ -16,7 +16,7 @@ CARGO_INCREMENTAL=0 cargo test --release --lib                  # paridade, lê 
 cargo run --release --example bench                             # medições, lê ../parity/bench/data
 ```
 
-Um pacote só, `rustzap`: a biblioteca em `src/lib.rs`, e o programa em `src/bin/rustzap/`, atrás da feature `bridge`, desligada por padrão. As dependências só do programa são opcionais e vêm com ela. O programa usa só a API pública da biblioteca, e ela não conhece JSON, perfis nem apps.
+Um pacote só, `rustzap`: a biblioteca em `src/lib.rs`, e o bridge em `src/bridge/`, atrás da feature `bridge`, desligada por padrão. As dependências só do programa são opcionais e vêm com ela. O programa usa só a API pública da biblioteca, e ela não conhece JSON, perfis nem apps.
 O servidor é obrigatório na linha de comando do programa; veja a seção "bridge".
 
 **Antes de rodar o binário, confirme que o build terminou bem.** Um binário velho no target dir já causou uma conexão real por engano.
