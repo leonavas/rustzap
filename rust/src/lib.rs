@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Port of the parts of whatsmeow that desktop apps use. Module contracts are in `README.md`.
+#![doc = include_str!("../CRATE.md")]
 
 #[macro_use]
 mod debug;
