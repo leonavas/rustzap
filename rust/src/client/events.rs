@@ -115,6 +115,15 @@ impl ConnectFailure {
     }
 }
 
+/// Why the server refused a connection for good. See `Client::refusal`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub reason: ConnectFailure,
+    /// Seconds until the end of a temporary ban. 0 when the server gave none.
+    pub expires_in: i64,
+    pub message: String,
+}
+
 impl fmt::Display for ConnectFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self.0 {

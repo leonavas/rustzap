@@ -20,7 +20,7 @@ mod session;
 pub use dispatch::{
     Module, NodeHandler, NotificationHandler, nack,
 };
-pub use events::{ClientEvent, ConnectFailure, Paired, QrTexts, TempBan};
+pub use events::{ClientEvent, ConnectFailure, Paired, QrTexts, Refusal, TempBan};
 pub use pair::PairError;
 pub use payload::{WA_VERSION, client_payload};
 pub use qr::QrItem;
@@ -137,6 +137,12 @@ impl Client {
     /// Connected and accepted by the server as the paired device.
     pub fn is_logged_in(&self) -> bool {
         lock(&self.link.state).logged_in
+    }
+
+    /// Set when the server refused the last connection for a reason other than a logout. The client
+    /// does not try again by itself; a new `connect` clears it.
+    pub fn refusal(&self) -> Option<Refusal> {
+        lock(&self.link.state).refused.clone()
     }
 
     /// The phone number address of this device.

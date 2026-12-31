@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::Refusal;
 use crate::binary::Node;
 use crate::net::lock;
 use crate::socket::NoiseSocket;
@@ -30,6 +31,7 @@ pub(super) struct State {
     pub expect_end: bool,
     /// The server asked for a new connection (515), as it does right after pairing.
     pub restart: bool,
+    pub refused: Option<Refusal>,
     pub reconnecting: bool,
     pub failures: u32,
     pub slots: HashMap<String, Slot>,

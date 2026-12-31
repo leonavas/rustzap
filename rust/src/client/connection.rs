@@ -40,6 +40,7 @@ impl Client {
             state.connecting = true;
             state.expect_end = false;
             state.restart = false;
+            state.refused = None;
             state.generation
         };
         let result = self.open(generation);

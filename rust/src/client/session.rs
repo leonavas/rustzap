@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::dispatch::is_from_server;
-use super::{Client, ClientEvent, ConnectFailure, Module, Query, TempBan, pair, pair_code};
+use super::{Client, ClientEvent, ConnectFailure, Module, Query, Refusal, TempBan, pair, pair_code};
 use crate::binary::{Jid, Node};
 use crate::crypto::random;
 use crate::net::lock;
@@ -138,19 +138,22 @@ fn logged_out(client: &Arc<Client>, reason: ConnectFailure) {
 fn failure(client: &Arc<Client>, node: Node) {
     let reason = failure_reason(&node);
     log::warn!("login refused, {reason}");
+    if reason.is_logged_out() {
+        return logged_out(client, reason);
+    }
+    if reason.is_temporary() {
+        return;
+    }
     let mut attrs = node.attrs.reader();
+    let expires_in = attrs.opt_int("expire").unwrap_or(0);
+    let message = attrs.opt_text("message").unwrap_or_default().to_owned();
+    lock(&client.link.state).refused = Some(Refusal { reason, expires_in, message: message.clone() });
     let event = match reason {
-        reason if reason.is_logged_out() => return logged_out(client, reason),
-        reason if reason.is_temporary() => return,
-        ConnectFailure::TEMP_BANNED => ClientEvent::TemporaryBan {
-            code: TempBan(attrs.opt_int("code").unwrap_or(0)),
-            expires_in: attrs.opt_int("expire").unwrap_or(0),
-        },
-        ConnectFailure::CLIENT_OUTDATED => ClientEvent::ClientOutdated,
-        reason => {
-            let message = attrs.opt_text("message").unwrap_or_default().to_owned();
-            ClientEvent::ConnectFailure { reason, message }
+        ConnectFailure::TEMP_BANNED => {
+            ClientEvent::TemporaryBan { code: TempBan(attrs.opt_int("code").unwrap_or(0)), expires_in }
         }
+        ConnectFailure::CLIENT_OUTDATED => ClientEvent::ClientOutdated,
+        reason => ClientEvent::ConnectFailure { reason, message },
     };
     client.dispatch(&event.into());
 }
