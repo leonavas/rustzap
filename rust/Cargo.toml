@@ -1,6 +1,6 @@
 [package]
 name = "rustzap"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 description = "WhatsApp multi-device client in Rust, translated from whatsmeow, with a JSON lines bridge for desktop apps"
@@ -12,7 +12,7 @@ categories = ["api-bindings"]
 exclude = ["/examples", "/tools", "/.cargo", "/rustfmt.toml", "/README.md"]
 
 [features]
-# The program for desktop apps: JSON lines in and out.
+# `rustzap::bridge` and the program: JSON lines in and out, for desktop apps.
 bridge = ["dep:libc"]
 
 [[bin]]
