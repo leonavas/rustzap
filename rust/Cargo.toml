@@ -11,6 +11,9 @@ keywords = ["whatsapp", "whatsmeow", "chat", "messaging"]
 categories = ["api-bindings"]
 exclude = ["/examples", "/tools", "/.cargo", "/rustfmt.toml", "/README.md"]
 
+[package.metadata.docs.rs]
+features = ["bridge"]
+
 [features]
 # `rustzap::bridge` and the program: JSON lines in and out, for desktop apps.
 bridge = ["dep:libc"]
