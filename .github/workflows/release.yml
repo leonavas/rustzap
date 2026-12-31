@@ -1,0 +1,52 @@
+# A tag v* builds the bridge for Linux and attaches rustzap-<arch>, with a
+# .sha256, to that tag's release. The apps download exactly these names.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Pinned so the glibc the binaries need doesn't move.
+          - os: ubuntu-22.04
+            arch: x86_64
+          - os: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, Cargo.toml $version"; exit 1; }
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Parity tests
+        run: cargo test --release --lib --locked
+
+      - name: Build
+        run: cargo build --release --locked --features bridge
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="rustzap-${{ matrix.arch }}"
+          cp target/release/rustzap "$name"
+          sha256sum "$name" > "$name.sha256"
+          # The jobs race to create the release; the losers just upload.
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes || true
+          gh release upload "$GITHUB_REF_NAME" "$name" "$name.sha256" --clobber
