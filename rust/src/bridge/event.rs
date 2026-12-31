@@ -26,6 +26,11 @@ pub enum File<'a> {
 
 pub enum Event<'a> {
     State(State, Account),
+    /// `until` in Unix seconds, 0 when it is not known.
+    Refused {
+        why: &'static str,
+        until: i64,
+    },
     /// The name of the account changed.
     Me(Account),
     Qr {

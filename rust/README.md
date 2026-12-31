@@ -269,6 +269,16 @@ Exit code 0 at the end of the input or a logout, 1 on a failure at the start (wi
 | media and profile | `media thumb avatar photo profile profile_set sticker_fav chat_subs msg_info` | `media thumb player avatar photo profile about photo_set stickers sticker_fav chat_subs msg_info link_preview` |
 | others | `error` (translated text) | `error` (code); desktop also `send_result notify_open agent` |
 
+**A refused connection** (omawhats and desktop): `{"t":"state","state":"refused","why":"banned|outdated|clock","until":<Unix seconds, 0 if not known>}`, right after an `error` with the code `connect`. The process stays alive.
+
+| `why` | While it pairs | With a linked account |
+|---|---|---|
+| `banned` | tries again at `until`; with 0 it stops | stops; the app starts the process again after `until` |
+| `outdated` | stops; only a new version helps | the same |
+| `clock` | tries again, with pauses of 2 to 60 s | the same |
+
+Whatstui gets only the `error`. In the library, `client.refusal()` has the reason.
+
 **In all profiles:** a chat known by LID and by number is joined into one; a message kept in the chat does not expire, and only its author, whoever kept it or the user can undo that (`messages.kept_by`); a number typed without a country gets that of the user's own number; a disappearing message with no timer uses the chat's; app state that never synced is repaired; one send queue per chat; a new try when the first connection fails; `%` and `_` are plain text in a search; `website` is always a list; edits and deletions also count when the sender names a direct chat by our number.
 
 **Migration.** With a Go device in `session.db`, the bridge copies the databases to `before-rustzap/`, imports the device and connects with no QR code. If another process uses the session, it does not start (`account_busy`). If the copy or the import stops halfway, it does not start either (`import_halted`); the next start tries again. If the device is no good or is refused (`import_failed`, `import_refused`), it asks for a QR code and keeps the history. Another account, or a logout, erases everything. The `whatsmeow_*` tables stay. `whatstui.db` only gains columns, and the old ones are still filled.

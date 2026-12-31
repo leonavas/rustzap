@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::client::{ClientEvent, QrItem};
-use crate::socket::Endpoint;
+use crate::client::{ClientEvent, ConnectFailure, QrItem, Refusal};
+use crate::socket::{Endpoint, FrameError, HandshakeError};
 use crate::store::{Adopted, Store, has_unused_device};
 use crate::types::GroupInfo;
 use crate::{Client, Config, Event as Incoming, Jid, appstate, info, media, message};
@@ -125,6 +125,32 @@ fn take_lock(dir: &Path) -> std::io::Result<File> {
         std::thread::sleep(Duration::from_millis(50));
     }
     Ok(file)
+}
+
+/// By the wall clock, which goes on while the computer sleeps.
+fn sleep_until(end: i64) {
+    loop {
+        let left = end.saturating_sub(now());
+        if left <= 0 {
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(left.min(60) as u64));
+    }
+}
+
+fn is_wrong_clock(error: &crate::Error) -> bool {
+    use rustls::CertificateError::{Expired, ExpiredContext, NotValidYet, NotValidYetContext};
+    let io = match error {
+        crate::Error::Io(io) | crate::Error::Handshake(HandshakeError::Frame(FrameError::Io(io))) => io,
+        crate::Error::Handshake(HandshakeError::Certificate(why)) => return matches!(*why, "expired" | "not valid yet"),
+        _ => return false,
+    };
+    matches!(
+        io.get_ref().and_then(|inner| inner.downcast_ref()),
+        Some(rustls::Error::InvalidCertificate(
+            Expired | ExpiredContext { .. } | NotValidYet | NotValidYetContext { .. }
+        ))
+    )
 }
 
 pub fn run(profile: &'static Profile, endpoint: Endpoint, dir: PathBuf, cache: PathBuf) {
@@ -273,12 +299,32 @@ impl Bridge {
     /// The plain dialect has no state for this. Its app shows a notice for some seconds over the chats, so it comes at each
     /// attempt; with no chats only a fatal error is visible, and a later `qr` or `ready` ends that.
     fn no_connection(&'static self, error: &crate::Error, told: &mut bool) {
-        if self.profile.dialect == Dialect::Plain {
-            log::warn!("connect: {error}");
-            let has_chats = self.stored() && !self.chat_rows().is_empty();
-            self.emit(&Event::Error { code: "connect", text: &error.to_string(), fatal: !has_chats });
-        } else if !std::mem::replace(told, true) {
-            self.fail("connect", error);
+        if self.profile.dialect == Dialect::Plain || !std::mem::replace(told, true) {
+            self.cannot_connect(error);
+            if is_wrong_clock(error) {
+                self.emit(&Event::Refused { why: "clock", until: 0 });
+            }
+        }
+    }
+
+    fn cannot_connect(&'static self, error: impl std::fmt::Display) {
+        let text = error.to_string();
+        log::warn!("connect: {text}");
+        let fatal = self.profile.dialect == Dialect::Plain && !(self.stored() && !self.chat_rows().is_empty());
+        self.emit(&Event::Error { code: "connect", text: &text, fatal });
+    }
+
+    /// The error comes first: an app that knows the state shows it last.
+    fn refused(&'static self, refusal: &Refusal) {
+        let Refusal { reason, expires_in, message } = refusal;
+        self.cannot_connect(format!("{reason} {message}").trim_end());
+        match *reason {
+            ConnectFailure::TEMP_BANNED => {
+                let until = if *expires_in > 0 { now().saturating_add(*expires_in) } else { 0 };
+                self.emit(&Event::Refused { why: "banned", until });
+            }
+            ConnectFailure::CLIENT_OUTDATED => self.emit(&Event::Refused { why: "outdated", until: 0 }),
+            _ => {}
         }
     }
 
@@ -302,11 +348,13 @@ impl Bridge {
                 pause = (pause * 2).min(Duration::from_secs(60));
                 continue;
             }
-            (pause, told) = (Duration::from_secs(2), false);
+            told = false;
             self.state(State::Pairing);
+            let mut has_code = false;
             for item in codes {
                 match item {
                     QrItem::Code { text, timeout } => {
+                        has_code = true;
                         self.emit(&Event::Qr { code: &text, timeout: timeout.as_secs_f64() })
                     }
                     QrItem::Success => {
@@ -320,15 +368,37 @@ impl Bridge {
                     }
                     QrItem::Timeout => self.state(State::QrTimeout),
                     QrItem::ScannedWithoutMultidevice => self.fail("pair", "the phone has no multi-device support"),
-                    QrItem::ClientOutdated => self.fail("pair", "this version of the client is too old"),
-                    QrItem::Error(error) => self.fail("pair", error),
+                    QrItem::ClientOutdated => {}
+                    QrItem::Error(error) => {
+                        if self.cli.refusal().is_none() {
+                            self.fail("pair", error);
+                        }
+                    }
                 }
             }
             self.cli.disconnect();
             if self.stored() {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(500));
+            let refusal = self.cli.refusal();
+            if let Some(refusal) = &refusal {
+                self.refused(refusal);
+            }
+            match refusal {
+                Some(Refusal { reason: ConnectFailure::TEMP_BANNED, expires_in, .. }) if expires_in > 0 => {
+                    sleep_until(now().saturating_add(expires_in));
+                }
+                // Only a new version, or the user, can change these.
+                Some(Refusal { reason: ConnectFailure::TEMP_BANNED | ConnectFailure::CLIENT_OUTDATED, .. }) => return,
+                _ if has_code => {
+                    pause = Duration::from_secs(2);
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                _ => {
+                    std::thread::sleep(pause);
+                    pause = (pause * 2).min(Duration::from_secs(60));
+                }
+            }
         }
     }
 
@@ -505,11 +575,16 @@ impl Bridge {
             ClientEvent::OfflineSyncCompleted { count } => self.emit(&Event::OfflineSync { total: *count, done: true }),
             ClientEvent::PairError { error, .. } => self.fail("pair", error),
             ClientEvent::PasskeyRequired => self.fail("pair", "the phone asks for a passkey"),
-            ClientEvent::TemporaryBan { code, expires_in } => {
-                self.fail("connect", format!("temporary ban {code:?}, {expires_in} s"))
+            ClientEvent::TemporaryBan { .. } | ClientEvent::ClientOutdated | ClientEvent::ConnectFailure { .. } => {
+                // Without a device `pair` tells it, after its own `pairing`.
+                match (self.cli.refusal(), event) {
+                    (Some(refusal), _) if self.stored() => self.refused(&refusal),
+                    (None, ClientEvent::ConnectFailure { reason, message }) => {
+                        self.cannot_connect(format!("{reason} {message}").trim_end());
+                    }
+                    _ => {}
+                }
             }
-            ClientEvent::ClientOutdated => self.fail("connect", "the server refuses this version of the client"),
-            ClientEvent::ConnectFailure { reason, message } => self.fail("connect", format!("{} {message}", reason.0)),
             ClientEvent::StreamError { code } => log::warn!("stream error {code}"),
             ClientEvent::Qr(_)
             | ClientEvent::QrRotated

@@ -87,6 +87,7 @@ pub fn write(event: &Event<'_>) -> Option<Value> {
             };
             obj! {"t": "state", "state": name, "me"?: account(me)}
         }
+        Event::Refused { why, until } => obj! {"t": "state", "state": "refused", "why": *why, "until": *until},
         Event::Me(me) => obj! {"t": "me", "me": account(me)},
         Event::Qr { code, timeout } => obj! {"t": "qr", "code": *code, "rows": qr::rows(code)?, "timeout": *timeout},
         Event::PairCode { code, phone } => obj! {"t": "pair_code", "code": *code, "phone": *phone},
