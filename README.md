@@ -3,6 +3,12 @@
   <img src="branding/wordmark.svg" width="240" align="middle" alt="rustzap">
 </h1>
 
+<p align="center">
+  <a href="https://crates.io/crates/rustzap"><img src="https://img.shields.io/crates/v/rustzap" alt="crates.io"></a>
+  <a href="https://github.com/leonavas/rustzap/actions/workflows/ci.yml"><img src="https://github.com/leonavas/rustzap/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/leonavas/rustzap"><img src="https://api.scorecard.dev/projects/github.com/leonavas/rustzap/badge" alt="OpenSSF Scorecard"></a>
+</p>
+
 **rustzap is a Rust port of [whatsmeow](https://github.com/tulir/whatsmeow)**, the Go library for the WhatsApp Web multi-device protocol. It covers what [whatstui](https://github.com/leonavas/whatstui) and [omawhats](https://github.com/leonavas/omawhats) use. The reference is [revision `64f7de68`](https://github.com/tulir/whatsmeow/tree/64f7de68a738bd9960b30bad8072fb460454f478).
 
 It includes pairing, history sync, direct and group messages, media, reactions, edits and receipts. It does not cover the whole whatsmeow API: see the [features and limits of each module](rust/README.md).
@@ -83,6 +89,10 @@ cargo build --release --locked --features bridge
 ```
 
 See also the [bridge profiles](rust/README.md#bridge) and the [parity vectors](parity/README.md), which compare rustzap with the original.
+
+## Security
+
+Report a vulnerability [in private](https://github.com/leonavas/rustzap/security/advisories/new). [SECURITY.md](SECURITY.md) says what counts, what the session file holds, and how to check that a release binary came from this repository. To send a change, see [CONTRIBUTING.md](CONTRIBUTING.md); for what is new, the [changelog](CHANGELOG.md).
 
 ## License
 

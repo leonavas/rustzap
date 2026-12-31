@@ -82,6 +82,10 @@ fn main() -> std::process::ExitCode {
 
 Binaries for Linux (x86_64 and aarch64) are in the [releases](https://github.com/leonavas/rustzap/releases).
 
+## Security
+
+`session.db` holds the keys of the account, not encrypted, in a file that only your user can read. See the [security policy](https://github.com/leonavas/rustzap/blob/main/SECURITY.md) for this and for how to report a vulnerability.
+
 ## License
 
 [MPL-2.0](https://github.com/leonavas/rustzap/blob/main/LICENSE), like whatsmeow. Some independent files are also available under MIT-0; see [NOTICE](https://github.com/leonavas/rustzap/blob/main/rust/NOTICE).

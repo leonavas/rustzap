@@ -1,0 +1,31 @@
+name: Bug
+description: Something does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Do not attach `session.db`, QR or pairing codes, phone numbers, or messages. Whoever has `session.db` or a valid QR code can get into the account.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How to repeat it
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of rustzap
+      placeholder: 0.2.0, library or bridge (which --mode)
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution and architecture
