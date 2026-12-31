@@ -19,7 +19,7 @@ for line in open(sys.argv[1]):
     if m:
         for value, unit in re.findall(r"([\d.]+) (\S+)", m[3]):
             rows.setdefault(m[1], {}).setdefault(unit, []).append(float(value))
-print("\n| Medição | ns/op | min ns/op | MB/s | B/op | allocs/op |\n|---|---:|---:|---:|---:|---:|")
+print("\n| Measurement | ns/op | min ns/op | MB/s | B/op | allocs/op |\n|---|---:|---:|---:|---:|---:|")
 for name, r in rows.items():
     med = lambda u: f"{statistics.median(r[u]):,.0f}" if u in r else ""
     print(f"| {name} | {med('ns/op')} | {min(r['ns/op']):,.0f} | {med('MB/s')} | {med('B/op')} | {med('allocs/op')} |")

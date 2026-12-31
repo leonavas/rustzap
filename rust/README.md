@@ -1,312 +1,296 @@
-# Port do whatsmeow em Rust
+# rustzap: the crate
 
-A biblioteca e o programa. A fundação foi `binary`, `proto`, `crypto`, `net`, `socket`, `store`, `client` até o pareamento, e as interfaces de `signal`, `message`, `appstate`, `info` e `media`.
-[Visão geral e benchmarks](../README.md)
+The library and the bridge, for people who work on the code. For an overview and benchmarks, see the [main README](../README.md); for a first example, the [crate page](CRATE.md).
 
-O pacote usa [MPL-2.0](LICENSE). Os arquivos independentes listados em [NOTICE](NOTICE) também estão disponíveis sob [MIT-0](LICENSE-MIT-0).
-Ao distribuir o bridge, inclua os avisos e informe como obter o código-fonte MPL correspondente à versão entregue. A entrega do código-fonte fica a cargo de quem distribui o binário.
+The package is under the [MPL-2.0](LICENSE). The independent files listed in [NOTICE](NOTICE) are also available under [MIT-0](LICENSE-MIT-0). Whoever distributes the bridge has to include the notices and say how to get the MPL source of that version.
 
 ## Build
 
 ```sh
-cd rust                                                         # o .cargo/config.toml daqui tem as opções do SQLite
-CARGO_INCREMENTAL=0 cargo build --release                       # só a biblioteca
-CARGO_INCREMENTAL=0 cargo build --release --features bridge     # e o programa, em <target-dir>/release/rustzap
-CARGO_INCREMENTAL=0 cargo test --release --lib                  # paridade, lê ../parity/vectors
-cargo run --release --example bench                             # medições, lê ../parity/bench/data
+cd rust                                       # .cargo/config.toml here has the SQLite options
+cargo build --release                         # the library only
+cargo build --release --features bridge       # and the program, in <target-dir>/release/rustzap
+cargo test --release --lib                    # parity, reads ../parity/vectors
+cargo run --release --example bench           # measurements, reads ../parity/bench/data
 ```
 
-Um pacote só, `rustzap`: a biblioteca em `src/lib.rs`, e o bridge em `src/bridge/`, atrás da feature `bridge`, desligada por padrão. As dependências só do programa são opcionais e vêm com ela. O programa usa só a API pública da biblioteca, e ela não conhece JSON, perfis nem apps.
-O servidor é obrigatório na linha de comando do programa; veja a seção "bridge".
+One package, `rustzap`: the library in `src/lib.rs`, and the bridge in `src/bridge/`, behind the `bridge` feature, off by default. Dependencies that only the bridge needs come with the feature. The rest of the library knows nothing of JSON, profiles or apps.
 
-**Antes de rodar o binário, confirme que o build terminou bem.** Um binário velho no target dir já causou uma conexão real por engano.
-Para rodar sem rede: `unshare -rn sh -c 'ip link set lo up; exec "$@"' sh <binário> ...`.
+**Before you run the binary, make sure the build succeeded.** An old binary in the target dir can connect to the real WhatsApp by mistake.
+To run with no network: `unshare -rn sh -c 'ip link set lo up; exec "$@"' sh <binary> ...`.
 
-Código gerado: `tools/gen_proto.py` (esquema podado em `tools/schema.txt`) e `tools/gen_tokens.py`. Para um campo novo, edite `schema.txt` e rode o script.
+Generated code: `tools/gen_proto.py` (pruned schema in `tools/schema.txt`) and `tools/gen_tokens.py`. For a new field, edit `schema.txt` and run the script. Both read whatsmeow from `../parity/build/whatsmeow`, which `../parity/overlay.sh` fetches.
 
-CPU: o alvo é `x86-64` puro, sem `target-cpu` nem `RUSTFLAGS`. `ring`, `aes` e `curve25519-dalek` detectam AES-NI e AVX2 em execução. Não ponha `target-cpu=native`.
+CPU: the target is plain `x86-64`, with no `target-cpu` or `RUSTFLAGS`. `ring`, `aes` and `curve25519-dalek` detect AES-NI and AVX2 at run time. Do not set `target-cpu=native`.
 
-## Interfaces dos módulos
+## Module interfaces
 
-Cada módulo tem sua pasta em `src/<módulo>/` com:
+Each module has a folder, `src/<module>/`, with:
 
-| Item | Papel |
+| Item | Role |
 |---|---|
-| `MODULE: Module` | tabela de handlers; o cliente já a lê (`client/dispatch.rs`) |
-| `Event`, em `events.rs` | eventos do módulo; já ligados em `crate::Event` |
-| `Error`, em `error.rs` | erros do módulo; já ligados em `crate::Error` |
-| `State` | caches do módulo, em `client.<módulo>`; precisa de `Default` |
-| `impl Client { .. }` | API pública do módulo, na própria pasta |
+| `MODULE: Module` | table of handlers, read by the client (`client/dispatch.rs`) |
+| `Event`, in `events.rs` | events of the module, part of `crate::Event` |
+| `Error`, in `error.rs` | errors of the module, part of `crate::Error` |
+| `State` | caches of the module, in `client.<module>`; needs `Default` |
+| `impl Client { .. }` | public API of the module, in its own folder |
 
 **Handlers**
-- `nodes`: por tag, `fn(&Arc<Client>, Node)`. O handler chama `client.send_ack(&node, None)`, ou `Some(nack::..)`.
-- `notifications`: por `type`, `fn(&Arc<Client>, &Node) -> bool`. Com `true`, o dispatcher confirma.
-- Todos rodam em ordem, em uma só thread. Com mais de 8192 nós na fila, a conexão recomeça e o servidor manda de novo o que não foi confirmado. Consulta demorada vai em `client.spawn(nome, |client| ..)`: enquanto o handler espera, nenhum evento sai.
-- `before_active`: após o login, antes de o servidor começar a entregar (upload de prekeys). `on_connected`: depois de `Connected`. `on_disconnected`: não pode bloquear.
+- `nodes`: by tag, `fn(&Arc<Client>, Node)`. The handler calls `client.send_ack(&node, None)`, or `Some(nack::..)`.
+- `notifications`: by `type`, `fn(&Arc<Client>, &Node) -> bool`. On `true`, the dispatcher acknowledges.
+- All of them run in order, on one thread. With more than 8192 nodes in the queue the connection starts again, and the server resends what was not acknowledged. A slow query goes in `client.spawn(name, |client| ..)`: while a handler waits, no event goes out.
+- `before_active`: after login, before the server starts to deliver (prekey upload). `on_connected`: after `Connected`. `on_disconnected`: must not block.
 
-**Cliente**
-- `send_iq(Query::get(ns, jid).content(..).timeout(..))` devolve o nó de resposta ou `Error::Iq`. Repete uma vez se a conexão cair.
-- `request(&node, id, timeout, retry)`: o mesmo para nós que esperam `ack` (envio de mensagem).
-- `send_node`, `dispatch(&evento.into())` (`false` = não confirme), `own_jid`, `own_lid`, `server_time`, `generate_message_id`, `config`.
+**Client**
+- `send_iq(Query::get(ns, jid).content(..).timeout(..))` gives the answer node or `Error::Iq`. It repeats once if the connection drops.
+- `request(&node, id, timeout, retry)`: the same for nodes that wait for an `ack` (sending a message).
+- `send_node`, `dispatch(&event.into())` (`false` = do not acknowledge), `own_jid`, `own_lid`, `server_time`, `generate_message_id`, `config`.
 
 **Store**
-- `store.with(|db| ..)` para leituras; `store.transaction(|db| ..)` para mais de uma escrita. Dentro da closure use só o `db`: chamar o store de novo trava. Não despache eventos ali.
-- `store.device()` dá uma cópia barata (`Arc`); `store.update_device(|d| ..)` grava.
-- O store pode ficar apagado a qualquer momento (`StoreError::Deleted`), após um logout.
+- `store.with(|db| ..)` for reads; `store.transaction(|db| ..)` for more than one write. Use only `db` inside the closure: calling the store again deadlocks. Do not dispatch events there.
+- `store.device()` gives a cheap copy (`Arc`); `store.update_device(|d| ..)` writes.
+- The store can be erased at any moment (`StoreError::Deleted`), after a logout.
 
-| Módulo | Outros chamam | Emite |
+| Module | What others call | Emits |
 |---|---|---|
-| `signal` | `message`: `encrypt`, `decrypt_*`, `group_*`, `process_*`, sempre com o `Db` da transação | nada |
-| `message` | `appstate`, `media`: `send_peer_message`; `message_secret` | `Message` (com `raw`, os bytes originais), `Undecryptable`, `Receipt`, `HistorySync`, `IdentityChange` |
-| `appstate` | `message`: `handle_app_state_key_share`, `handle_app_state_recovery` | `Mutation` (coleção, versão, operação, índice, valor), `SyncComplete`, `SyncError` |
-| `info` | `message`: `user_devices`, `group_members`, `privacy_settings`, `update_push_name`, `parse_verified_name`; `send_mex_iq` | presença, grupos, foto, recado, chamadas, nomes |
-| `media` | `message`, `appstate`: `download(&dyn Downloadable, limite)` | `MediaRetry` |
+| `signal` | `message`: `encrypt`, `decrypt_*`, `group_*`, `process_*`, always with the `Db` of the transaction | nothing |
+| `message` | `appstate`, `media`: `send_peer_message`; `message_secret` | `Message` (with `raw`, the original bytes), `Undecryptable`, `Receipt`, `HistorySync`, `IdentityChange` |
+| `appstate` | `message`: `handle_app_state_key_share`, `handle_app_state_recovery` | `Mutation` (collection, version, operation, index, value), `SyncComplete`, `SyncError` |
+| `info` | `message`: `user_devices`, `group_members`, `privacy_settings`, `update_push_name`, `parse_verified_name`; `send_mex_iq` | presence, groups, pictures, about, calls, names |
+| `media` | `message`, `appstate`: `download(&dyn Downloadable, limit)` | `MediaRetry` |
 
-- Mídia: `net::connect(host, porta, &Trust::WebPki, timeout, |ip| ..)` dá a conexão TLS. O último parâmetro recusa endereços, para a proteção SSRF do bridge. O cliente HTTP é do `media`; ponha em `media/http.rs` e o bridge o reutiliza.
-- Protobuf: `proto::{decode, encode}`. Enum é `Option<i32>` com constantes (`e2e::ProtocolMessageType::REVOKE`). Campo desconhecido fica em `unknown` e volta na codificação.
-- `Message::context_info()` acha o contexto em qualquer tipo de mensagem; `is_empty()` conta campos desconhecidos.
-- Vetores: some um arquivo em `src/parity/` com `run("<área>", check)`.
-- `Debug` não mostra conteúdo, nomes, números nem chaves, e pode ir para o log: `Jid` dá só o tipo e o aparelho; tipo com dado pessoal usa `debug_only!` (`src/debug.rs`). Tipo com chave privada não tem `Debug`. Para o endereço completo, `Display`.
-- O release usa `panic = "abort"`: um pânico derruba o processo. Nada de `unwrap` ou índice sem checagem em dado da rede.
+- Protobuf: `proto::{decode, encode}`. An enum is an `Option<i32>` with constants (`e2e::ProtocolMessageType::REVOKE`). An unknown field stays in `unknown` and comes back when encoding.
+- `Message::context_info()` finds the context in any kind of message; `is_empty()` counts unknown fields.
+- Vectors: add a file in `src/parity/` with `run("<area>", check)`.
+- `Debug` shows no content, names, numbers or keys, and can go to the log: `Jid` gives only the type and the device, and a type with personal data uses `debug_only!` (`src/debug.rs`). A type with a private key has no `Debug`. For the full address, use `Display`.
+- The release build uses `panic = "abort"`: a panic ends the process. No `unwrap` and no unchecked index on data from the network.
 
-## Migração do bridge Go
+## Moving from a Go bridge
 
-O arquivo continua `session.db`. As tabelas daqui têm o prefixo `waport_`; as `whatsmeow_*` são só lidas, e nunca as de sessão, sender key e identidade.
+The file is still `session.db`. Tables of rustzap have the prefix `waport_`. The `whatsmeow_*` ones are only read, and those of sessions, sender keys and identities not even that.
 
-- `store.adopt_previous()`, antes de conectar: importa o aparelho do Go em uma transação, sem QR. Dá `Adopted::{Nothing, Device, Unusable}`. Com `Unusable` nada mudou, e o próximo início tenta de novo.
-- Vem do Go: chaves do device, identidade própria, prekeys, chaves e versões do app state (o hash é conferido; se não bate, leitura completa), ajustes de conversas, contatos, mapa LID, segredos de mensagem, privacy tokens, buffers de eventos e de reenvio.
-- Não vem: sessões Signal, sender keys e identidades de terceiros. As sessões se refazem com pedidos de reenvio (`message/asks.rs`, com limite de ritmo).
-- `ClientEvent::ImportRefused`: o servidor recusou o aparelho importado no primeiro login. O programa pareia por QR e mantém o histórico.
-- `store.previous_account()`: `Some(jid)` é migração (não apague o histórico). Sem device e `None` é logout. Vale até o primeiro login aceito.
-- `store.import_previous()`, após parear por QR: copia contatos, mapa LID, segredos de mensagem e privacy tokens. Recusa se a conta for outra.
+- `store.adopt_previous()`, before connecting: imports the Go device in one transaction, with no QR code. It gives `Adopted::{Nothing, Device, Unusable}`. On `Unusable` nothing changed, and the next start tries again.
+- What comes over: device keys, own identity, prekeys, app state keys and versions (the hash is checked; if it does not match, a full read follows), chat settings, contacts, LID map, message secrets, privacy tokens, and the event and retry buffers.
+- What does not: Signal sessions, sender keys and other people's identities. Sessions are built again through retry requests (`message/asks.rs`, rate limited), so some messages can arrive late in the first minutes.
+- `ClientEvent::ImportRefused`: the server refused the imported device at the first login. The bridge then pairs by QR code and keeps the history.
+- `store.previous_account()`: `Some(jid)` means a migration (do not erase the history). No device and `None` is a logout. It holds until the first accepted login.
+- `store.import_previous()`, after pairing by QR code: copies contacts, LID map, message secrets and privacy tokens. It refuses if the account is another one.
 
-**Voltar ao Go:** pare o `rustzap` e inicie o bridge Go na mesma pasta; as tabelas dele estão intactas. Há também uma cópia em `<dados>/before-rustzap/`. Ela tem chaves e histórico, e fica lá após um logout. Nunca rode os dois juntos: se o Go começar depois, o `rustzap` não percebe.
+**Going back to Go:** stop `rustzap` and start the Go bridge on the same folder; its tables are untouched. There is also a copy in `<data>/before-rustzap/`. It has keys and history, and stays there after a logout. Never run both together: if the Go bridge starts later, `rustzap` does not notice.
 
-## Dependências e tamanho
+## Dependencies and size
 
-Binário da fase 1: **2.683.016 bytes** (o do bridge Go tem 19.980.448, já completo).
-Medido tirando ou trocando um item de cada vez, a partir de 2.896.488 (tudo em `opt-level = "s"`, SQLite padrão):
+Measured during development by removing or changing one item at a time, from a binary of 2,896,488 bytes with the foundation only (all in `opt-level = "s"`, default SQLite):
 
-| Mudança | Bytes | Decisão |
+| Change | Bytes | Decision |
 |---|---:|---|
-| SQLite sem FTS, RTREE, STAT4 e extensões | -337.248 | sim, em `.cargo/config.toml` |
-| ...e também sem JSON, shared cache e partes antigas | -54.240 | não: pouco ganho, e o bridge pode usar JSON |
-| `rustzap` em `opt-level = 3` | +105.344 | sim: nos mínimos, nó pequeno 30%, histórico 22% e mídia 8% mais rápidos (medição ruidosa) |
-| `aes`, `cbc`, `dalek`, `miniz_oxide` em `s` | -33.280 | não: são os laços quentes |
-| SQLite em `opt-level = 2` | +554.880 | não: em `s` já é 2,7 a 5 vezes mais rápido que o Go |
-| tudo em `z` / em `2` | -38.272 / +864.384 | não |
-| sem TLS 1.2 | -53.632 | não: o preview de links acessa sites quaisquer |
-| `dalek` sem tabelas | -39.552 | não: atrasa cada chave nova do ratchet |
-| `dalek` só serial | -25.728 | não: exige `RUSTFLAGS` |
-| sem `md-5` | -6.912 | não: o hash da versão deixaria de seguir a versão |
+| SQLite without FTS, RTREE, STAT4 and extensions | -337,248 | yes, in `.cargo/config.toml` |
+| ...and also without JSON, shared cache and old parts | -54,240 | no: little gain |
+| `rustzap` in `opt-level = 3` | +105,344 | yes: by the minimums, small nodes 30%, history 22% and media 8% faster (noisy) |
+| `aes`, `cbc`, `dalek`, `miniz_oxide` in `s` | -33,280 | no: they are the hot loops |
+| SQLite in `opt-level = 2` | +554,880 | no: in `s` it is already 2.7 to 5 times faster than Go |
+| everything in `z` / in `2` | -38,272 / +864,384 | no |
+| without TLS 1.2 | -53,632 | no: link previews reach any site |
+| `dalek` without tables | -39,552 | no: slows every new ratchet key |
+| `dalek` serial only | -25,728 | no: needs `RUSTFLAGS` |
+| without `md-5` | -6,912 | no: the version hash would no longer follow the version |
 
-| Crate | Para quê |
+| Crate | What for |
 |---|---|
-| `rustls`, `ring`, `webpki-roots` | TLS; `ring` também faz SHA, HMAC, HKDF, PBKDF2, AES-GCM e aleatórios |
-| `aes`, `cbc` | AES-CBC e CTR, que o `ring` não tem |
-| `curve25519-dalek` | X25519 com chave fixa e XEdDSA, que o `ring` não tem |
-| `rusqlite` | SQLite embutido |
-| `miniz_oxide`, `md-5`, `data-encoding`, `subtle`, `zeroize`, `log` | zlib, hash da versão, base64/hex, comparação constante, limpeza de chaves, log |
+| `rustls`, `ring`, `webpki-roots` | TLS; `ring` also does SHA, HMAC, HKDF, PBKDF2, AES-GCM and random numbers |
+| `aes`, `cbc` | AES-CBC and CTR, which `ring` lacks |
+| `curve25519-dalek` | X25519 with a fixed key and XEdDSA, which `ring` lacks |
+| `rusqlite` | bundled SQLite |
+| `miniz_oxide`, `md-5`, `data-encoding`, `subtle`, `zeroize`, `log` | zlib, version hash, base64/hex, constant-time comparison, key wiping, log |
 
-Escritos aqui: protobuf, WebSocket e frames. Mesmo esquema podado, só com o codec no binário e `opt-level = "s"`:
+Written here: protobuf, WebSocket and frames. With the same pruned schema, only the codec in the binary and `opt-level = "s"`:
 
-| Codec | Bytes acima do programa vazio | `history_sync.bin` | Campos desconhecidos |
+| Codec | Bytes over an empty program | `history_sync.bin` | Unknown fields |
 |---|---:|---:|---|
-| daqui | 244.424 | 4,2 ms | preserva |
-| `prost` 0.14 | 339.760 | 10,9 ms | perde (12.000 bytes nesse arquivo) |
+| this one | 244,424 | 4.2 ms | kept |
+| `prost` 0.14 | 339,760 | 10.9 ms | lost (12,000 bytes in that file) |
 
-## Desempenho
+## Performance
 
-Mesmas entradas e máquina de `../parity/README.md`, núcleos P, mediana e mínimo de 15 rodadas, com outros builds na máquina (load 4).
+Same inputs and machine as `../parity/README.md`, P cores, median and minimum of 15 rounds, with other builds running (load 4).
 
-| Medição | Rust, mediana (mín.) ns | Go, mediana (mín.) ns | allocs/op Rust / Go |
+| Measurement | Rust, median (min) ns | Go, median (min) ns | allocs/op Rust / Go |
 |---|---:|---:|---:|
-| NodeDecode/small | 561 (453) | 1.430 (1.262) | 10 / 44 |
-| NodeDecode/1m | 19.429.922 (17.283.785) | 29.057.055 (25.095.706) | 149.796 / 868.809 |
-| NodeEncode/small | 291 (286) | 1.090 (904) | 2 / 9 |
-| NodeEncode/1m | 4.724.048 (4.600.087) | 17.075.657 (15.633.876) | 13 / 59.951 |
+| NodeDecode/small | 561 (453) | 1,430 (1,262) | 10 / 44 |
+| NodeDecode/1m | 19,429,922 (17,283,785) | 29,057,055 (25,095,706) | 149,796 / 868,809 |
+| NodeEncode/small | 291 (286) | 1,090 (904) | 2 / 9 |
+| NodeEncode/1m | 4,724,048 (4,600,087) | 17,075,657 (15,633,876) | 13 / 59,951 |
 | FrameDecrypt/small | 84 (82) | 127 (109) | 0 / 1 |
-| FrameDecrypt/1m | 129.797 (122.023) | 200.886 (183.335) | 0 / 1 |
-| SQLiteSession/load | 1.722 (1.414) | 8.993 modernc, 6.403 mattn | 2 / 29 modernc, 25 mattn |
-| SQLiteSession/store | 2.415 (2.077) | 10.209 modernc, 6.477 mattn | 1 / 17 modernc, 13 mattn |
-| HistorySync/protobuf | 4.134.723 (3.672.315) | 7.504.570 (6.771.371) | 78.094 / 139.246 |
-| HistorySync/inflate_and_protobuf | 9.719.165 (8.625.578) | 17.493.591 (15.922.115) | 78.096 / 139.171 |
-| MediaDecrypt64M (só as primitivas) | 125.389.784 (111.518.321) | 143.482.932 (138.197.463) | 1 / 8 |
+| FrameDecrypt/1m | 129,797 (122,023) | 200,886 (183,335) | 0 / 1 |
+| SQLiteSession/load | 1,722 (1,414) | 8,993 modernc, 6,403 mattn | 2 / 29 modernc, 25 mattn |
+| SQLiteSession/store | 2,415 (2,077) | 10,209 modernc, 6,477 mattn | 1 / 17 modernc, 13 mattn |
+| HistorySync/protobuf | 4,134,723 (3,672,315) | 7,504,570 (6,771,371) | 78,094 / 139,246 |
+| HistorySync/inflate_and_protobuf | 9,719,165 (8,625,578) | 17,493,591 (15,922,115) | 78,096 / 139,171 |
+| MediaDecrypt64M (primitives only) | 125,389,784 (111,518,321) | 143,482,932 (138,197,463) | 1 / 8 |
 
-## Paridade
+## Parity
 
-`binary`, `binary_large`, `crypto`, `noise` e `pairing` passam, com uma diferença declarada em `src/parity/mod.rs`: `jid/parse/empty`. O Go aceita texto vazio como JID vazio; aqui "sem JID" é `Option::None`, e o texto vazio é erro.
-Se um frame não decifra, o Go o descarta e segue. Aqui o contador também avança, mas a conexão cai e reconecta, e o servidor entrega de novo.
+All areas pass, with one difference stated in `src/parity/mod.rs`: `jid/parse/empty`. Go accepts empty text as an empty JID; here "no JID" is `Option::None`, and empty text is an error.
+If a frame does not decrypt, Go drops it and goes on. Here the counter also moves on, but the connection drops and reconnects, and the server delivers again.
 
-## Decisões que não são óbvias
+## Decisions that are not obvious
 
-- **Assinatura XEdDSA** no formato do Go: não nega a chave e põe o sinal no bit livre. A verificação aceita as duas formas.
-- **Pareamento:** o device é gravado por último, após a resposta ao servidor. O Go grava antes e apaga o store se o envio falhar, o que aqui perderia o estado de migração.
-- **Reconexão:** 0 s, 2 s, 4 s... até 60 s. O Go não tem limite, e após o código 515 tenta uma vez só.
-- **`synchronous`** fica em FULL: perder um passo do ratchet em uma queda de energia perde mensagens.
-- **Raiz Noise e raiz TLS** vêm em `Endpoint`, sem valor padrão. `Endpoint::whatsapp()` é o único lugar com o host real.
+- **XEdDSA signatures** use Go's format: the key is not negated and the sign goes in the free bit. Verification accepts both forms.
+- **Pairing:** the device is written last, after the answer to the server. Go writes first and erases the store if sending fails, which here would lose the migration state.
+- **Reconnecting:** 0 s, 2 s, 4 s... up to 60 s. Go has no limit, and after code 515 tries only once.
+- **`synchronous`** stays at FULL: losing a ratchet step in a power cut loses messages.
+- **Noise root and TLS root** come in `Endpoint`, with no default. `Endpoint::whatsapp()` is the only place with the real host.
 
 ## Media
 
-`media/` faz download, upload, media retry e a conexão de mídia; `net/http.rs` é o cliente HTTP/1.1, que o bridge também usa.
+`media/` does downloads, uploads, media retries and the media connection; `net/http.rs` is the HTTP/1.1 client, which the bridge also uses.
 
-| Função | Uso |
+| Function | Use |
 |---|---|
-| `client.download(&msg, max)` | na memória, limite de 10 min; `download_with` recebe um `Cancel` |
-| `client.download_to_file(&msg, caminho, max, &cancel)` | grava em `.nome.<aleatório>.part` (0600) e só renomeia após conferir MAC e hashes |
-| `client.download_url_to_file(&http, url, &file_ref, ..)` | URL completa, com o `http::Client` de quem chama, por causa do SSRF |
-| `client.upload`, `upload_file` | `Upload` com chave, hashes e sidecar (só vídeo); miniatura de link é `MediaType::LinkThumbnail` |
-| `client.delete_media` | apaga o blob de history sync depois de processado |
-| `client.send_media_retry_receipt`, `MediaRetry::decrypt` | pedir ao celular a mídia antiga e abrir a resposta |
+| `client.download(&msg, max)` | in memory, 10 min limit; `download_with` takes a `Cancel` |
+| `client.download_to_file(&msg, path, max, &cancel)` | writes to `.name.<random>.part` (0600) and renames only after checking MAC and hashes |
+| `client.download_url_to_file(&http, url, &file_ref, ..)` | full URL, with the caller's `http::Client`, because of SSRF |
+| `client.upload`, `upload_file` | `Upload` with key, hashes and sidecar (video only); a link thumbnail is `MediaType::LinkThumbnail` |
+| `client.delete_media` | deletes the history sync blob once processed |
+| `client.send_media_retry_receipt`, `MediaRetry::decrypt` | ask the phone for old media and open the answer |
 
-- `FileRef` também é `Downloadable`: monte um com os campos do banco. `file_ref()` dá `None` sem caminho, hash ou chave (`Error::NoUrl`).
-- `Cancel::after(tempo)` é prazo e cancelamento. Com o socket parado, a resposta vem em até 200 ms. DNS não é interrompido, e o connect só para no prazo (20 s no máximo).
-- `Error::Status(404 | 410)` é arquivo vencido: use o media retry. 403, 404 e 410 não tentam outro host.
-- Preview de links: `http::Client::new(http::Options { allow, https_only: false, .. })`. `allow` vê o IP de cada conexão, também após redirect. As faixas de endereços recusadas ficam no bridge. Leia o corpo com `read_to_vec(max)`.
-- O cliente de mídia confia em quem `Endpoint::trust` confia.
+- `FileRef` is also `Downloadable`: build one from the fields in your database. `file_ref()` gives `None` with no path, hash or key (`Error::NoUrl`).
+- `Cancel::after(time)` is both deadline and cancellation. With an idle socket, the reaction takes up to 200 ms. DNS is not interrupted, and a connect only stops at its deadline (20 s at most).
+- `Error::Status(404 | 410)` is an expired file: use the media retry. 403, 404 and 410 do not try another host.
+- Link previews: `http::Client::new(http::Options { allow, https_only: false, .. })`. `allow` sees the IP of every connection, also after a redirect. The refused address ranges are in the bridge. Read the body with `read_to_vec(max)`.
+- The media client trusts whatever `Endpoint::trust` trusts.
 
-Diferenças do Go: o upload lê o arquivo duas vezes em vez de usar arquivo temporário (o hash vai na URL), tenta o próximo host e renova o token uma vez após 401 ou 403. `Retry-After` vale só em segundos, até 60.
+Differences from Go: an upload reads the file twice instead of using a temporary file (the hash goes in the URL), tries the next host, and renews the token once after a 401 or 403. `Retry-After` counts only in seconds, up to 60.
 
-Medição de 64 MiB, mesma máquina e núcleos P, 15 rodadas, load 3:
+Measurement of 64 MiB, same machine and P cores, 15 rounds, load 3:
 
-| Medição | mediana (mín.) ms | Pico de RSS a mais |
+| Measurement | median (min) ms | Extra peak RSS |
 |---|---:|---:|
-| MediaDecrypt64M, com `media::open` | 98,9 (97,8); Go 143,5 (138,2) | 0 (buffer de 64 KiB) |
-| Download TLS local para arquivo em tmpfs | 147,5 (140,0) | 36 KiB |
-| Upload TLS local de arquivo, com sidecar | 432,0 (361,1) | 276 KiB |
-
-Tamanho: +167.040 bytes com tudo em uso (2.683.016 para 2.850.056, sobre a fase 1), sem dependência nova.
+| MediaDecrypt64M, with `media::open` | 98.9 (97.8); Go 143.5 (138.2) | 0 (64 KiB buffer) |
+| Local TLS download to a file on tmpfs | 147.5 (140.0) | 36 KiB |
+| Local TLS upload of a file, with sidecar | 432.0 (361.1) | 276 KiB |
 
 ```sh
-# servidor falso local, com dados inventados; `measure` mede e precisa de ../parity/bench/data
+# a local fake server with invented data; `measure` measures and needs ../parity/bench/data
 unshare -rn sh -c 'ip link set lo up; exec "$@"' sh <target-dir>/release/examples/media [measure]
 ```
 
-Falta: domínio com acento (IDN) no cliente HTTP, que é recusado; gzip e proxy; `User-Agent` só vai com `Config::user_agent`.
+Not there: domains with accents (IDN) in the HTTP client, which are refused; gzip and proxies. `User-Agent` goes only with `Config::user_agent`.
 
-## appstate e info
+## appstate and info
 
-`appstate/`: `codec` (patches e snapshots, sem rede nem store), `hash` (LTHash e MACs), `patch` (builders), `sync` (rede e store), `recovery`, `json`.
-`info/`: `users`, `groups`, `picture`, `business`, `presence` (e chamadas), `privacy`, `mex` (e recado), `names`.
+`appstate/`: `codec` (patches and snapshots, no network or store), `hash` (LTHash and MACs), `patch` (builders), `sync` (network and store), `recovery`, `json`.
+`info/`: `users`, `groups`, `picture`, `business`, `presence` (and calls), `privacy`, `mex` (and about), `names`.
 
-| Função | Uso |
+| Function | Use |
 |---|---|
-| `fetch_app_state(coleção, full, only_if_not_synced)`, `app_state_version` | `None` na versão é "nunca sincronizou" |
-| `send_app_state(&Patch::..)` | envia e lê de volta; em conflito (409) aplica o que veio e tenta mais uma vez |
-| `request_app_state_recovery` | quando a leitura completa também falha (`Error::is_broken_copy`) |
-| `Event::Mutation` | toda mutação: `collection`, `version`, `operation`, `index`, `value`; `action` é a forma pronta |
-| `user_devices`, `user_info`, `is_on_whatsapp`, `profile_picture`, `set_picture(None, ..)` (a própria) | usync e fotos |
-| `group_info`, `joined_groups`, `group_members` (cache), `business_profile`, `privacy_settings` | |
-| `text_status`, `set_about`, `send_mex_iq` | recado novo e antigo |
+| `fetch_app_state(collection, full, only_if_not_synced)`, `app_state_version` | a version of `None` is "never synced" |
+| `send_app_state(&Patch::..)` | sends and reads back; on a conflict (409) applies what came and tries once more |
+| `request_app_state_recovery` | when the full read fails too (`Error::is_broken_copy`) |
+| `Event::Mutation` | every mutation: `collection`, `version`, `operation`, `index`, `value`; `action` is the ready form |
+| `user_devices`, `user_info`, `is_on_whatsapp`, `profile_picture`, `set_picture(None, ..)` (your own) | usync and pictures |
+| `group_info`, `joined_groups`, `group_members` (cached), `business_profile`, `privacy_settings` | |
+| `text_status`, `set_about`, `send_mex_iq` | new and old about text |
 | `send_presence`, `subscribe_presence`, `send_chat_presence` | |
 
-- `favorites` e `favorite_sticker` pedem versão e coleção: use as da última `Mutation` do mesmo índice. Sem nenhuma, figurinhas usam `STICKER_DEFAULT`.
-- `Ok` de `send_app_state` quer dizer que o servidor aceitou. Uma falha na leitura de volta só vai para o log.
-- Uma coleção só tem uma busca ou envio por vez; os eventos saem depois, em ordem, sem lock. Um handler pode chamar tudo daqui, mas consulta demorada vai em outra thread.
-- Uma página é uma transação. Se um patch falha, os bons antes dele ficam, e vem `SyncError`.
-- Limites contra dado hostil: blob e recovery de 32 MiB, 256 pedidos de chave por 24 h, backoff de até 24 h, JSON com 64 níveis, "há mais patches" sem avanço é erro.
-- Caches de devices e grupos não guardam uma resposta mais velha que um aviso recebido durante a consulta.
-- Notificação de grupo que não dá para ler: log, cache do grupo descartado e confirmação, para não voltar para sempre.
+- `favorites` and `favorite_sticker` ask for a version and a collection: use those of the last `Mutation` with the same index. With none, stickers use `STICKER_DEFAULT`.
+- `Ok` from `send_app_state` means that the server accepted it. A failure to read back only goes to the log.
+- A collection has one fetch or send at a time; events go out afterwards, in order, with no lock. A handler can call everything here, but a slow query goes on another thread.
+- A page is a transaction. If a patch fails, the good ones before it stay, and a `SyncError` comes.
+- Limits against hostile data: blob and recovery of 32 MiB, 256 key requests in 24 h, backoff of up to 24 h, JSON 64 levels deep, and "there are more patches" with no progress is an error.
+- The caches of devices and groups do not keep an answer older than a notice that came during the query.
+- A group notification that cannot be read: log, drop the group's cache and acknowledge, so that it does not come back forever.
 
-Testes: `cargo test --release --lib appstate` (100 vetores) e o exemplo `appstate`, com servidor falso local e dois clientes, que só roda sem rede. O exemplo também manda 30.000 avisos e 13.000 respostas danificados. `appstate measure` mede.
+Tests: `cargo test --release --lib appstate` (100 vectors) and the `appstate` example, with a local fake server and two clients, which only runs with no network. The example also sends 30,000 damaged notifications and 13,000 damaged answers. `appstate measure` measures.
 
-| Medição | Rust, mediana (mín.) ns | Go, mediana (mín.) ns | B/op Rust / Go | allocs/op Rust / Go |
+| Measurement | Rust, median (min) ns | Go, median (min) ns | B/op Rust / Go | allocs/op Rust / Go |
 |---|---:|---:|---:|---:|
-| AppStatePatch1000 | 2.576.575 (2.317.706) | 16.128.009 (14.028.385) | 1.343.884 / 6.553.550 | 9.035 / 65.192 |
+| AppStatePatch1000 | 2,576,575 (2,317,706) | 16,128,009 (14,028,385) | 1,343,884 / 6,553,550 | 9,035 / 65,192 |
 
-Tamanho com toda a API em uso, medido em cópia com as tabelas de `message`, `appstate` e `info` fora da base: **+453.248 bytes** (2.855.944 para 3.309.192), sem dependência nova. Com `rustzap` em `opt-level = "s"` são +293.632, e o mesmo programa cai de 3.309.192 para 2.956.552; o patch de 1000 vai a 3,3 ms. Vale rever o `opt-level = 3` do crate quando todos os módulos estiverem prontos.
+Not there: changing group participants, name and description, invite links, blocklist, changing privacy, and newsletters. The `argo` format of MEX gives `UnsupportedFormat`, as in Go.
 
-Falta: mudar participantes, nome e descrição de grupo, links de convite, blocklist, mudar privacidade e newsletters. Os bridges não usam. O formato `argo` do MEX dá `UnsupportedFormat`, como no Go.
+## signal and message
 
-## signal e message
+`signal` was written from Signal's public protocol and the parity vectors, without opening GPL libraries. The vectors confirmed the HKDF labels, the version `0x33`, the 8-byte MAC and the protobuf fields.
 
-`signal` foi escrito do protocolo público do Signal e dos vetores de paridade, sem abrir bibliotecas GPL. Os rótulos de HKDF, a versão `0x33`, o MAC de 8 bytes e os campos do protobuf foram confirmados pelos vetores.
+- Session: a format of its own, up to 40 old states, 5 receiving chains and 2000 skipped keys per chain. Sender key: up to 5 states.
+- Receiving: one transaction per `<message>` node. It stores the ratchet, the decrypted text, the sender key and the message secret. If the program refuses the event, nothing is acknowledged, and a new delivery comes out of the buffer.
+- The buffered text is erased in the next transaction or on disconnect, to save one fsync per message. If the process dies before that, the last text stays for up to 14 days.
+- In a group, the sender key can come as a `Message` event of its own, with no content, as in Go.
+- Do not call `send_message` inside an event handler: it waits for the server and stops the other events.
+- `Config::reporting_tokens` (default `false`) turns the reporting token on.
+- Difference from Go: a retry in a group is only answered to a member of the group.
+- **New identity key.** From another person or another device: accepted, as in Go, with an `IdentityChange`. From your own phone (device 0): refused, unlike Go. The right key is the one that signed this device at pairing, and it does not change while the device is linked.
+- **The ADV signature of devices** is not checked when a session opens with someone else's device. whatsmeow does not check it either: only at pairing, for the own device. Whoever controls the server could add a false device to someone's list.
+- **Prekeys of your own devices** are asked for by LID, also when the message goes to the number. The real server answered 400 to a request by the number of the own phone; the exact cause was not confirmed. A refused request leaves a line `prekeys refused with <code>` with the count by type of address, and no personal data.
+- Retry requests of one device take at most 10 new prekeys per hour.
 
-- Sessão: formato próprio, até 40 estados antigos, 5 cadeias de recepção e 2000 chaves puladas por cadeia. Sender key: até 5 estados.
-- Recepção: uma transação por nó `<message>`. Ela grava o ratchet, o texto decifrado, a sender key e o segredo da mensagem. Se o programa recusa o evento, nada é confirmado; a reentrega sai do buffer.
-- O texto do buffer é apagado na transação seguinte ou na desconexão, para poupar um fsync por mensagem. Se o processo morre antes, o último texto fica até 14 dias.
-- Em grupo, a sender key pode chegar como um evento `Message` próprio, sem conteúdo, como no Go.
-- Não chame `send_message` dentro de um handler de eventos: ele espera o servidor e para os outros eventos.
-- `Config::reporting_tokens` (padrão `false`) liga o token de denúncia.
-- Diferença do Go: retry em grupo só é respondido a membro do grupo.
-- **Chave de identidade nova.** De outra pessoa ou de outro aparelho: aceita, como no Go, e vem `IdentityChange`. Do próprio celular (device 0): recusada, diferente do Go. A chave certa é a que assinou este aparelho no pareamento, e ela não muda enquanto ele está ligado.
-- **Assinatura ADV de aparelhos** não é conferida ao abrir sessão com o aparelho de outra pessoa. O whatsmeow também não confere: só no pareamento, para o próprio aparelho. Quem controla o servidor poderia incluir um aparelho falso na lista de alguém.
-- **Prekeys dos próprios aparelhos** são pedidas pelo LID, também quando a mensagem vai para o número. O servidor real respondeu 400 ao pedido pelo número do próprio celular; a causa exata não foi confirmada. Um pedido recusado deixa uma linha `prekeys refused with <código>` com a quantidade por tipo de endereço, sem dado pessoal.
-- Pedidos de reenvio de um mesmo aparelho levam no máximo 10 prekeys novas por hora.
-
-Medido no exemplo `bench` com a máquina em uso, mediana (mínimo) em ns; transação aberta em tmpfs, sem fsync: DM 3.238 (2.872), Go 29.207; ratchet e resposta 96.335 (94.222), Go 246.821; grupo 47.149 (45.000), Go 64.110. Mensagem completa, com fsync: não medida.
-
-Tamanho do bridge: 3.045.640 bytes sem os handlers de `message`, 3.630.088 com eles, 3.741.960 com toda a API pública de `message` em uso. Sem dependência nova.
+Measured in the `bench` example with the machine in use, median (minimum) in ns; open transaction on tmpfs, no fsync: DM 3,238 (2,872), Go 29,207; ratchet and reply 96,335 (94,222), Go 246,821; group 47,149 (45,000), Go 64,110. A whole message, with fsync, was not measured.
 
 ```sh
-# duas contas e um telefone inventados, por um servidor falso local
+# two accounts and a phone, all invented, through a local fake server
 unshare -rn sh -c 'ip link set lo up; exec "$@"' sh <target-dir>/release/examples/message
 ```
 
-Falta: lista de transmissão e envio de status, bot inline e Muse, newsletter, Armadillo (`v=3`), resposta de evento, `CheckPermissions`. Respostas de bot e pedido de histórico só foram compilados; queda no meio da transação não foi simulada.
+Not there: broadcast lists and sending a status, inline bots, newsletters, Armadillo (`v=3`), event responses, `CheckPermissions`. Bot answers and history requests were only compiled; a crash in the middle of the transaction was not simulated.
 
 ## bridge
 
-Programa que os apps iniciam: comandos em JSON por linha na entrada, eventos na saída.
+What the apps start: JSON commands on stdin, events on stdout, one per line.
 
 ```sh
-rustzap [--mode=whatstui|omawhats|desktop] --live <dados> [cache]                                   # WhatsApp de verdade
-rustzap [--mode=..] --target localhost:<porta> <ca.der> <raiz Noise em hex> <dados> [cache]         # servidor falso, só local
+rustzap [--mode=whatstui|omawhats|desktop] --live <data> [cache]                                # the real WhatsApp
+rustzap [--mode=..] --target localhost:<port> <ca.der> <Noise root in hex> <data> [cache]       # fake server, local only
 ```
 
-Sem `--mode`: o nome do programa (`whatstui-bridge*`, `omawhats-bridge*`, `desktop-bridge*`) junto com o número de pastas; depois só o número: 1 é whatstui, 2 é omawhats, ou desktop se `RUSTZAP_OUTBOX` existe.
-Saída 0 no fim da entrada ou logout, 1 em falha no início (com evento `fatal`), 2 em uso errado.
+`--live` or `--target` is required, so nothing reaches WhatsApp by mistake.
+Without `--mode`: the program's name (`whatstui-bridge*`, `omawhats-bridge*`, `desktop-bridge*`) with the number of folders; then the number alone: 1 is whatstui, 2 is omawhats, or desktop if `RUSTZAP_OUTBOX` is set.
+Exit code 0 at the end of the input or a logout, 1 on a failure at the start (with a `fatal` event), 2 on wrong usage.
 
-**Partes.** Um motor sem nome de app. O que muda fica em `profile.rs`: um `Profile` tem dialeto (`dialect/rich.rs` ou `plain.rs`), esquema do banco (`Schema::Kinds` = `app.db`, `Schema::Labels` = `whatstui.db`), limites, textos e capacidades (`Can`). `desktop` é o perfil genérico: como o omawhats, mais admissão de comandos, `agent` e `RUSTZAP_OUTBOX`, a única pasta de onde ele envia arquivos. Um app novo é um `Profile` novo; só precisa de código se o dialeto ou o banco for outro.
+**Parts.** One engine with no app name in it. What changes is in `profile.rs`: a `Profile` has a dialect (`dialect/rich.rs` or `plain.rs`), a database schema (`Schema::Kinds` = `app.db`, `Schema::Labels` = `whatstui.db`), limits, texts and capabilities (`Can`). `desktop` is the generic profile: like omawhats, plus command admission, `agent`, and `RUSTZAP_OUTBOX`, the only folder it sends files from. A new app is a new `Profile`; it needs code only if its dialect or database is another.
 
-| Comando | whatstui | omawhats | desktop |
+| Command | whatstui | omawhats | desktop |
 |---|---|---|---|
-| `history unread search msg_info chat_subs profile avatar` | feito | feito | feito |
-| `chats` | feito | feito | feito |
-| `members` | feito | - | - |
-| `older media_list starred contacts link_preview stickers` | - | feito | feito |
-| `send send_file forward react vote edit delete_msgs` | feito | feito | feito, com `send_result` e admissão |
-| `send_sticker star typing presence subscribe pair_phone` | - | feito | feito |
-| `read` | feito | feito | feito, só até a mensagem dita |
-| `chat_action sticker_fav set_name set_about set_photo download logout` | feito | feito | feito |
-| `play pause resume seek speed stop notify` | - | feito | feito |
-| `agent` | - | - | feito |
-| `contact` | - | - | retirado: ninguém usa |
+| `history unread search msg_info chat_subs profile avatar` | yes | yes | yes |
+| `chats` | yes | yes | yes |
+| `members` | yes | - | - |
+| `older media_list starred contacts link_preview stickers` | - | yes | yes |
+| `send send_file forward react vote edit delete_msgs` | yes | yes | yes, with `send_result` and admission |
+| `send_sticker star typing presence subscribe pair_phone` | - | yes | yes |
+| `read` | yes | yes | yes, only up to the given message |
+| `chat_action sticker_fav set_name set_about set_photo download logout` | yes | yes | yes |
+| `play pause resume seek speed stop notify` | - | yes | yes |
+| `agent` | - | - | yes |
 
-| Evento | whatstui | omawhats e desktop |
+| Event | whatstui | omawhats and desktop |
 |---|---|---|
-| ligação | `qr paired connecting ready logged_out` | `state qr pair_code me offline_sync` |
-| conversas e mensagens | `sync chats history message unread status read cleared merged removed typing search members` | `sync chats history older refresh unread message status removed cleared reaction typing presence search media_list starred contacts` |
-| mídia e perfil | `media thumb avatar photo profile profile_set sticker_fav chat_subs msg_info` | `media thumb player avatar photo profile about photo_set stickers sticker_fav chat_subs msg_info link_preview` |
-| outros | `error` (texto traduzido) | `error` (código); desktop também `send_result notify_open agent` |
+| connection | `qr paired connecting ready logged_out` | `state qr pair_code me offline_sync` |
+| chats and messages | `sync chats history message unread status read cleared merged removed typing search members` | `sync chats history older refresh unread message status removed cleared reaction typing presence search media_list starred contacts` |
+| media and profile | `media thumb avatar photo profile profile_set sticker_fav chat_subs msg_info` | `media thumb player avatar photo profile about photo_set stickers sticker_fav chat_subs msg_info link_preview` |
+| others | `error` (translated text) | `error` (code); desktop also `send_result notify_open agent` |
 
-O evento `read` do dialeto do omawhats foi retirado: `chats` já o diz.
+**In all profiles:** a chat known by LID and by number is joined into one; a message kept in the chat does not expire, and only its author, whoever kept it or the user can undo that (`messages.kept_by`); a number typed without a country gets that of the user's own number; a disappearing message with no timer uses the chat's; app state that never synced is repaired; one send queue per chat; a new try when the first connection fails; `%` and `_` are plain text in a search; `website` is always a list; edits and deletions also count when the sender names a direct chat by our number.
 
-**Vale para todos os perfis**, mesmo onde o programa Go não fazia: união das conversas LID e número; mensagem mantida na conversa não expira, e só o autor, quem a manteve ou o usuário desfaz isso (`messages.kept_by`); número digitado sem país usa o país do próprio usuário; mensagem temporária sem prazo usa o da conversa; conserto do app state que nunca sincronizou; uma fila de envio por conversa; nova tentativa quando a primeira conexão falha; `%` e `_` são texto comum na busca; `website` é sempre lista; editar e apagar valem também quando o remetente chama a conversa a dois pelo nosso número (o Go comparava só com o dele).
+**Migration.** With a Go device in `session.db`, the bridge copies the databases to `before-rustzap/`, imports the device and connects with no QR code. If another process uses the session, it does not start (`account_busy`). If the copy or the import stops halfway, it does not start either (`import_halted`); the next start tries again. If the device is no good or is refused (`import_failed`, `import_refused`), it asks for a QR code and keeps the history. Another account, or a logout, erases everything. The `whatsmeow_*` tables stay. `whatstui.db` only gains columns, and the old ones are still filled.
 
-**Migração.** Com um device do Go no `session.db`, o programa copia os bancos para `before-rustzap/`, importa o aparelho e conecta sem QR. Se outro processo usa a sessão, não inicia (`account_busy`). Se a cópia ou a importação para no meio, também não (`import_halted`); o próximo início tenta de novo. Se o aparelho não serve ou é recusado (`import_failed`, `import_refused`), pede QR e mantém o histórico. Outra conta, ou logout, apaga tudo. As tabelas `whatsmeow_*` ficam. O `whatstui.db` só ganha colunas, e as antigas continuam preenchidas.
+**Other programs it uses:** `ffmpeg`, `ffprobe`, `magick` (own picture), `mpv`. QR, D-Bus, JSON, HTML, punycode and mpv's IPC are own code. The `bridge` feature only adds `libc`.
 
-**Programas externos:** `ffmpeg`, `ffprobe`, `magick` (foto própria), `mpv`. QR, D-Bus, JSON, HTML, punycode e IPC do mpv são código próprio. A feature `bridge` só acrescenta `libc`.
+**Deleted messages.** The library only reports: `Message::revoke()` gives the message, who deleted it, and whether that was the user. The bridge checks the right to delete, stores `messages.deleted` (1 someone else, 2 the user) and sends `"deleted": "other" | "own"`. What happens to the content is the `deleted` field of the `Profile`, by author: `Keep` (it stays), `Notice` (it goes, a notice stays) or `Vanish` (nothing stays).
 
-**Mensagem apagada.** A biblioteca só informa: `Message::revoke()` dá a mensagem, quem apagou e se foi o próprio usuário. O programa confere o direito de apagar, grava `messages.deleted` (1 outra pessoa, 2 o usuário) e envia `"deleted": "other" | "own"`. O que fazer com o conteúdo é o campo `deleted` do `Profile`, por autor: `Keep` (fica), `Notice` (sai, fica o aviso) ou `Vanish` (some).
-
-| Perfil | Outra pessoa | O usuário |
+| Profile | Someone else | The user |
 |---|---|---|
 | whatstui, omawhats | `Keep` | `Vanish` |
 | desktop | `Notice` | `Notice` |
 
-**Mensagem que não decifra** espera na tabela `waiting`; o omawhats e o desktop só mostram o aviso após 180 s.
+**A message that does not decrypt** waits in the `waiting` table; omawhats and desktop show a notice only after 180 s.
 
-**Exercitado** com contas inventadas e um servidor falso local, sem rede: os três perfis, pareamento por QR, migração dos dois bancos, prévia de links e recusa de endereços internos, avisos em um D-Bus privado, `mpv` sem som, importação de sessões criadas com as duas versões do whatsmeow que os apps usaram, recusa, interrupção no meio, disco cheio (omawhats), e mensagens apagadas.
-**Só compilado:** apagar como admin a mensagem de outra pessoa em outro aparelho do usuário, pedidos ao celular (mídia antiga com resposta, histórico `older` com resposta, recuperação de app state), `clear_chat` e `delete_for_me` aplicados pelo celular real, evento `BusinessName`, pareamento por código até o fim, figurinha favorita baixada do site oficial, domínio com acento, capa de aviso com `omarchy-exec-argv`.
+**Exercised** with invented accounts and a local fake server, with no network: the three profiles, pairing by QR code, migration of both databases, link previews and the refusal of internal addresses, notifications on a private D-Bus, `mpv` with no sound, import of sessions made by the two whatsmeow versions that the apps used, refusal, interruption halfway, full disk (omawhats), and deleted messages.
+**Only compiled:** deleting someone else's message as an admin from another own device, requests to the phone (old media, `older` history and app state recovery, with an answer), `clear_chat` and `delete_for_me` applied by a real phone, the `BusinessName` event, pairing by code to the end, a favorite sticker downloaded from the official site, domains with accents.
 
-**Falta no programa:** prévia de página que só responde com gzip. Medições de tamanho, memória e tempo ficaram para depois; com um pacote só, o programa também compila em `opt-level = 3`, que antes era só da biblioteca.
+## Not there yet
 
-## Falta
-
-- `--live`: tornar o WhatsApp o destino padrão do programa, quando o usuário mandar.
-- User-Agent do websocket: o Go manda `Go-http-client/1.1`; aqui nada vai, salvo com `Config::user_agent`.
-- Compressão do WebSocket (não oferecida) e proxy.
-- Sessão unificada (`sendUnifiedSession`), ajuste manual de ativo/passivo.
-- Passkey: fora do escopo; o evento `PasskeyRequired` só avisa o programa.
-- Início em CPU x86-64-v2 garantido só pela configuração de build; não foi executado em uma.
+- Previews of pages that only answer with gzip.
+- User-Agent of the WebSocket: Go sends `Go-http-client/1.1`; here nothing goes, except with `Config::user_agent`.
+- WebSocket compression (not offered) and proxies.
+- Unified session (`sendUnifiedSession`), and switching between active and passive by hand.
+- Passkeys: out of scope; the `PasskeyRequired` event only tells the program.

@@ -3,64 +3,78 @@
   <img src="branding/wordmark.svg" width="240" align="middle" alt="rustzap">
 </h1>
 
-**rustzap é um port em Rust do [whatsmeow](https://github.com/tulir/whatsmeow)**, a biblioteca em Go para o protocolo multidispositivo do WhatsApp Web. O projeto cobre os recursos usados pelo [whatstui](https://github.com/leonavas/whatstui) e pelo [omawhats](https://github.com/leonavas/omawhats). A referência é a [revisão `64f7de68`](https://github.com/tulir/whatsmeow/tree/64f7de68a738bd9960b30bad8072fb460454f478).
+**rustzap is a Rust port of [whatsmeow](https://github.com/tulir/whatsmeow)**, the Go library for the WhatsApp Web multi-device protocol. It covers what [whatstui](https://github.com/leonavas/whatstui) and [omawhats](https://github.com/leonavas/omawhats) use. The reference is [revision `64f7de68`](https://github.com/tulir/whatsmeow/tree/64f7de68a738bd9960b30bad8072fb460454f478).
 
-Use a biblioteca diretamente em Rust ou execute o **bridge** como um processo separado. O bridge recebe comandos por `stdin` e envia eventos por `stdout`, com um objeto JSON por linha. Cada app mantém seu próprio formato de comandos e eventos.
+It includes pairing, history sync, direct and group messages, media, reactions, edits and receipts. It does not cover the whole whatsmeow API: see the [features and limits of each module](rust/README.md).
 
-O projeto inclui pareamento, sincronização do histórico, mensagens individuais e em grupo, mídia, reações, edição e recibos. A cobertura da API do whatsmeow é parcial. Veja os [recursos e limites por módulo](rust/README.md).
+## Install
+
+As a library, from [crates.io](https://crates.io/crates/rustzap):
+
+```sh
+cargo add rustzap
+```
+
+As a program that any app can start, the **bridge**. It reads commands from `stdin` and writes events to `stdout`, one JSON object per line:
+
+```sh
+cargo install rustzap --features bridge
+```
+
+The [releases](https://github.com/leonavas/rustzap/releases) have the bridge for Linux on x86_64 and aarch64. A Rust app can also run it from the library, with `rustzap::bridge`. The [crate page](rust/CRATE.md) has examples of both.
 
 ## Benchmarks
 
-O binário do bridge em Rust ocupou **71,1% menos espaço**. Para descompactar e decodificar um [histórico simulado de 6.000 mensagens em 60 conversas](parity/cmd/gen/benchdata.go), o rustzap levou **9,72 ms** e o whatsmeow levou **17,49 ms**.
+The bridge binary is **71.1% smaller** in Rust. To inflate and decode a [simulated history of 6,000 messages in 60 chats](parity/cmd/gen/benchdata.go), rustzap took **9.72 ms** and whatsmeow **17.49 ms**.
 
-| Binário local | Tamanho |
+| Local binary | Size |
 |---|---:|
-| Bridge em Go com whatsmeow | 19.980.448 bytes |
-| rustzap em release com a feature `bridge` | 5.765.000 bytes |
+| Go bridge with whatsmeow | 19,980,448 bytes |
+| rustzap, release build with the `bridge` feature | 5,765,000 bytes |
 
-Os tamanhos são dos executáveis disponíveis em 31/12/2026. O rustzap reúne os três perfis. As opções de compilação e os recursos dos dois executáveis podem diferir.
+Sizes are of the executables at hand on 2026-12-31. rustzap has all three app profiles in one file. Build options and features of the two executables can differ.
 
-### Tempo por operação
+### Time per operation
 
-Medianas de 15 rodadas em um Intel Core i7-13700HX com Linux, nos núcleos de desempenho. A última coluna divide o tempo de Go pelo de Rust. As medições são locais e isolam partes do processamento. A latência de rede e a entrega de mensagens ficam fora da comparação.
+Medians of 15 rounds on an Intel Core i7-13700HX with Linux, on the performance cores. The last column is the Go time divided by the Rust time. These are local measurements of isolated steps: network latency and message delivery are not part of them.
 
-| Operação | whatsmeow · Go | rustzap · Rust | Go / Rust |
+| Operation | whatsmeow · Go | rustzap · Rust | Go / Rust |
 |---|---:|---:|---:|
-| Decifrar mensagem individual de 200 bytes | 29,207 µs | 3,238 µs | **9,02×** |
-| Decifrar com nova chave e cifrar a resposta | 246,821 µs | 96,335 µs | 2,56× |
-| Decifrar mensagem de grupo | 64,110 µs | 47,149 µs | 1,36× |
-| Validar e aplicar 1.000 alterações de estado | 16,128 ms | 2,577 ms | **6,26×** |
-| Decodificar histórico em Protobuf | 7,505 ms | 4,135 ms | 1,82× |
-| Descompactar e decodificar histórico | 17,494 ms | 9,719 ms | 1,80× |
-| Decifrar e verificar 64 MiB de mídia | 143,5 ms | 98,9 ms | 1,45× |
+| Decrypt a 200-byte direct message | 29.207 µs | 3.238 µs | **9.02×** |
+| Decrypt with a new key and encrypt the reply | 246.821 µs | 96.335 µs | 2.56× |
+| Decrypt a group message | 64.110 µs | 47.149 µs | 1.36× |
+| Validate and apply 1,000 app state changes | 16.128 ms | 2.577 ms | **6.26×** |
+| Decode the history protobuf | 7.505 ms | 4.135 ms | 1.82× |
+| Inflate and decode the history | 17.494 ms | 9.719 ms | 1.80× |
+| Decrypt and verify 64 MiB of media | 143.5 ms | 98.9 ms | 1.45× |
 
 <details>
-<summary>Nós binários, frames e sessões SQLite</summary>
+<summary>Binary nodes, frames and SQLite sessions</summary>
 
-| Operação | Go | Rust | Go / Rust |
+| Operation | Go | Rust | Go / Rust |
 |---|---:|---:|---:|
-| Decodificar nó pequeno | 1.430 ns | 561 ns | 2,55× |
-| Codificar nó pequeno | 1.090 ns | 291 ns | 3,75× |
-| Decodificar nó de 1 MiB | 29,057 ms | 19,430 ms | 1,50× |
-| Codificar nó de 1 MiB | 17,076 ms | 4,724 ms | 3,61× |
-| Decifrar frame pequeno | 127 ns | 84 ns | 1,51× |
-| Decifrar frame de 1 MiB | 200,886 µs | 129,797 µs | 1,55× |
-| Ler sessão · Go com modernc | 8,993 µs | 1,722 µs | 5,22× |
-| Ler sessão · Go com mattn | 6,403 µs | 1,722 µs | 3,72× |
-| Gravar sessão · Go com modernc | 10,209 µs | 2,415 µs | 4,23× |
-| Gravar sessão · Go com mattn | 6,477 µs | 2,415 µs | 2,68× |
+| Decode a small node | 1,430 ns | 561 ns | 2.55× |
+| Encode a small node | 1,090 ns | 291 ns | 3.75× |
+| Decode a 1 MiB node | 29.057 ms | 19.430 ms | 1.50× |
+| Encode a 1 MiB node | 17.076 ms | 4.724 ms | 3.61× |
+| Decrypt a small frame | 127 ns | 84 ns | 1.51× |
+| Decrypt a 1 MiB frame | 200.886 µs | 129.797 µs | 1.55× |
+| Load a session · Go with modernc | 8.993 µs | 1.722 µs | 5.22× |
+| Load a session · Go with mattn | 6.403 µs | 1.722 µs | 3.72× |
+| Store a session · Go with modernc | 10.209 µs | 2.415 µs | 4.23× |
+| Store a session · Go with mattn | 6.477 µs | 2.415 µs | 2.68× |
 
-O teste SQLite alternou entre 1.000 sessões de 1 KiB em `tmpfs`. As duas comparações de cada operação usam a mesma medição do Rust com `rusqlite`.
+The SQLite test goes through 1,000 sessions of 1 KiB on `tmpfs`. Both comparisons of an operation use the same Rust measurement, with `rusqlite`.
 
 </details>
 
-Nos testes de mensagens, Go manteve as sessões em memória e Rust usou uma transação aberta em `tmpfs`, sem `fsync` por mensagem. No teste de mídia, Rust usou `media::open` e descartou a saída. Go decifrou no próprio buffer. Havia outras compilações na máquina. A linha de base em Go variou cerca de 10% entre execuções.
+In the message tests, Go kept the sessions in memory, and Rust used an open transaction on `tmpfs`, with no `fsync` per message. In the media test, Rust used `media::open` and dropped the output, and Go decrypted in place. Other builds were running on the machine, and the Go baseline moved about 10% between runs.
 
-Consulte as [entradas e medições de Go](parity/README.md#medições-de-base), os [resultados de Rust](rust/README.md#desempenho) e as medições de [mensagens](rust/README.md#signal-e-message), [mídia](rust/README.md#media) e [estado](rust/README.md#appstate-e-info).
+More detail: [inputs and Go measurements](parity/README.md#baseline-measurements), [Rust results](rust/README.md#performance), and the measurements of [messages](rust/README.md#signal-and-message), [media](rust/README.md#media) and [app state](rust/README.md#appstate-and-info).
 
-## Compilação
+## Build from source
 
-Execute os comandos em `rust/` para que o Cargo use a configuração local do SQLite. A primeira opção compila a biblioteca. A segunda inclui o executável `rustzap`.
+Run the commands in `rust/`, so that Cargo uses the SQLite options there. The first one builds the library, the second also builds the `rustzap` program.
 
 ```sh
 cd rust
@@ -68,12 +82,12 @@ cargo build --release --locked
 cargo build --release --locked --features bridge
 ```
 
-Veja os [perfis do bridge](rust/README.md#bridge) e os [vetores de paridade](parity/README.md).
+See also the [bridge profiles](rust/README.md#bridge) and the [parity vectors](parity/README.md), which compare rustzap with the original.
 
-## Licença
+## License
 
-O rustzap usa a [MPL-2.0](LICENSE), a mesma licença do [whatsmeow](https://github.com/tulir/whatsmeow/blob/64f7de68a738bd9960b30bad8072fb460454f478/LICENSE). Os arquivos independentes de Signal, JSON e QR listados em [NOTICE](rust/NOTICE) também podem ser usados sob [MIT-0](rust/LICENSE-MIT-0), sem exigência de atribuição.
+rustzap is under the [MPL-2.0](LICENSE), the same license as [whatsmeow](https://github.com/tulir/whatsmeow/blob/64f7de68a738bd9960b30bad8072fb460454f478/LICENSE). The independent Signal, JSON and QR files listed in [NOTICE](rust/NOTICE) are also available under [MIT-0](rust/LICENSE-MIT-0), with no attribution required.
 
-Você pode usar o rustzap em aplicações comerciais e proprietárias. Ao distribuir um binário, preserve os avisos, disponibilize o código-fonte dos arquivos cobertos pela MPL com as alterações da versão distribuída e informe aos destinatários como obtê-lo. Arquivos independentes do seu app podem manter outra licença. Veja as [seções 3.1 a 3.4 da MPL](https://www.mozilla.org/en-US/MPL/2.0/) e as [orientações da Mozilla](https://www.mozilla.org/en-US/MPL/2.0/FAQ/).
+You can use rustzap in commercial and proprietary apps. When you distribute a binary, keep the notices, make the source of the MPL-covered files available with your changes to them, and tell the recipients how to get it. Independent files of your app can have another license. See [sections 3.1 to 3.4 of the MPL](https://www.mozilla.org/en-US/MPL/2.0/) and [Mozilla's FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/).
 
-O rustzap é um projeto independente, sem vínculo com o WhatsApp ou a Meta. O uso de clientes não oficiais pode violar os termos do WhatsApp e levar ao bloqueio da conta.
+rustzap is an independent project, not affiliated with WhatsApp or Meta. Unofficial clients can break WhatsApp's terms and get an account blocked.
