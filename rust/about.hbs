@@ -1,0 +1,12 @@
+
+Third-party crates in the rustzap program
+{{#each licenses}}
+
+------------------------------------------------------------------------
+{{{name}}}, used by:
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}
