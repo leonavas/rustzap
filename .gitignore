@@ -1,0 +1,9 @@
+target/
+*.db
+*.db-*
+*.log
+.env*
+/apps/
+/docs/
+/reference/
+/.impeccable/

@@ -1,0 +1,47 @@
+rustzap
+
+The rustzap source is available under the Mozilla Public License 2.0
+(see LICENSE). The package as a whole is not offered under MIT-0.
+
+The following independent implementations are also available at your
+option under MIT No Attribution (see LICENSE-MIT-0). Paths are relative
+to the rustzap crate.
+
+    src/signal/blob.rs
+    src/signal/chain.rs
+    src/signal/error.rs
+    src/signal/group.rs
+    src/signal/mod.rs
+    src/signal/session.rs
+    src/signal/wire.rs
+    src/bin/rustzap/json.rs
+    src/bin/rustzap/qr.rs
+
+This additional permission covers only the listed implementations. It
+does not extend to code they import or to third-party material.
+
+whatsmeow
+https://github.com/tulir/whatsmeow/tree/64f7de68a738bd9960b30bad8072fb460454f478
+
+Parts of rustzap translate and adapt the Go implementation of whatsmeow.
+
+Copyright (c) 2021 Tulir Asokan
+Copyright (c) 2022 Tulir Asokan
+Copyright (c) 2023 Tulir Asokan
+Copyright (c) 2024 Tulir Asokan
+Copyright (c) 2025 Tulir Asokan
+Copyright (c) 2026 Tulir Asokan
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+Desktop bridges
+
+The Rust bridge adapts the Go bridges of whatstui and omawhats.
+The original Apache License 2.0 terms are in LICENSE-APACHE.
+whatstui and omawhats — Copyright 2026 Rodrigo Leonavas
+
+rustzap is an independent project. It is not affiliated with or endorsed
+by WhatsApp LLC or Meta Platforms, Inc. WhatsApp is a trademark of
+WhatsApp LLC.
