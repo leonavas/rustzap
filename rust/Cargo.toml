@@ -1,0 +1,60 @@
+[package]
+name = "rustzap"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "WhatsApp multi-device client in Rust, translated from whatsmeow, with a JSON lines bridge for desktop apps"
+repository = "https://github.com/leonavas/rustzap"
+license = "MPL-2.0"
+publish = false
+
+[features]
+# The program for desktop apps: JSON lines in and out.
+bridge = ["dep:libc"]
+
+[[bin]]
+name = "rustzap"
+required-features = ["bridge"]
+
+[dependencies]
+aes = "0.9.4"
+cbc = "0.2.1"
+curve25519-dalek = { version = "5.1.1", default-features = false, features = ["alloc", "precomputed-tables", "zeroize"] }
+data-encoding = "2.12.0"
+libc = { version = "0.2", optional = true }
+log = "0.4"
+md-5 = { version = "0.11.0", default-features = false }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+ring = "0.17.14"
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+subtle = { version = "2.6.1", default-features = false }
+webpki-roots = "1.0.12"
+zeroize = "1.9"
+
+[dev-dependencies]
+serde = "1"
+serde_json = { version = "1", features = ["unbounded_depth"] }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Generic code of `cbc` and `aes` is compiled inside this crate too.
+[profile.release.package.rustzap]
+opt-level = 3
+
+[profile.release.package.curve25519-dalek]
+opt-level = 3
+
+[profile.release.package.aes]
+opt-level = 3
+
+[profile.release.package.cbc]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3
