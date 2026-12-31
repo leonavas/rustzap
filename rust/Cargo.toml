@@ -9,7 +9,7 @@ license = "MPL-2.0"
 readme = "CRATE.md"
 keywords = ["whatsapp", "whatsmeow", "chat", "messaging"]
 categories = ["api-bindings"]
-exclude = ["/examples", "/tools", "/.cargo", "/rustfmt.toml", "/README.md"]
+exclude = ["/examples", "/tools", "/.cargo", "/rustfmt.toml", "/README.md", "/deny.toml", "/about.toml", "/about.hbs"]
 
 [package.metadata.docs.rs]
 features = ["bridge"]
